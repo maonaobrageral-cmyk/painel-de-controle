@@ -281,6 +281,18 @@
       line-height: 1.45;
     }
 
+    .cofre-badge {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      color: #0369a1;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.4;
+    }
+
     .divisor-secao {
       border: none;
       border-top: 1px dashed #cbd5e1;
@@ -369,7 +381,7 @@
 
       <label for="campoSenha">Senha de Administrador</label>
       <input type="password" id="campoSenha" placeholder="Digite sua senha..." onkeyup="if(event.key==='Enter') entrarNoPainel()" />
-      <button class="btn-principal" onclick="entrarNoPainel()">Acessar Painel</button>
+      <button id="btnEntrarLogin" class="btn-principal" onclick="entrarNoPainel()">Acessar Painel</button>
       <div id="avisoLogin" class="aviso" style="margin-top: 14px;"></div>
     </div>
   </div>
@@ -459,19 +471,23 @@
         <input type="text" id="inputFoto" value="file_00000000e7b4820eae64ccd78f20da50.png" />
       </section>
 
-      <!-- 4. CONFIGURAÇÕES DE SEGURANÇA E GITHUB -->
+      <!-- 4. CONFIGURAÇÕES DE SEGURANÇA, COFRE NA NUVEM E GITHUB -->
       <section class="bloco">
         <button type="button" class="link-toggle" onclick="alternarConfig()">
           🔑 Trocar Senha e Configurar GitHub
         </button>
         <div id="areaConfig" class="oculto">
+          <div id="statusCofre" class="cofre-badge">
+            ☁️ Cofre na Nuvem: ao salvar, seu Token, Link e Senha ficam protegidos no GitHub automaticamente.
+          </div>
+
           <label class="campo-label" for="inputNovaSenha">Nova Senha do Painel:</label>
           <input type="password" id="inputNovaSenha" placeholder="Digite sua nova senha..." />
           <div class="grid-2" style="margin-top: 10px;">
             <button type="button" class="btn-secundario" style="margin-top: 0;" onclick="alterarSenhaPainel()">Salvar Nova Senha</button>
             <button type="button" class="btn-secundario" style="margin-top: 0;" onclick="resetarSenhaPadrao()">Voltar Senha (2026)</button>
           </div>
-          <p class="nota">A senha alterada fica salva neste navegador para seus próximos acessos.</p>
+          <p class="nota">A senha alterada atualiza a chave do cofre na nuvem para funcionar em qualquer navegador.</p>
 
           <hr class="divisor-secao" />
 
@@ -487,7 +503,7 @@
           <label class="campo-label" for="inputRepo">Repositório (usuário/pasta):</label>
           <input type="text" id="inputRepo" />
 
-          <button type="button" class="btn-secundario" onclick="salvarConfigLocal()">Guardar Chave neste Aparelho</button>
+          <button type="button" id="btnGuardarConfig" class="btn-secundario" onclick="salvarConfigLocal()">Guardar Chave e Sincronizar Cofre</button>
         </div>
       </section>
     </main>
@@ -503,12 +519,168 @@
     const SENHA_PADRAO = "2026";
     const ARQUIVO_DADOS = "fotos_de_WhatsApp.json";
     const REPO_PADRAO = "maonaobrageral-cmyk/acesso-cliente";
+    const REPO_COFRE = "maonaobrageral-cmyk/painel-de-controle";
+    const ARQUIVO_COFRE = "cofre_painel.json";
     const LINK_APP_PADRAO = "https://maonaobrageral-cmyk.github.io/acesso-cliente/";
     const URL_FOTO_GITHUB = "https://maonaobrageral-cmyk.github.io/acesso-cliente/file_00000000e7b4820eae64ccd78f20da50.png";
 
     let telaSelecionada = "aplicativo";
     let whatsappBloqueado = false;
     let shaArquivoAtual = null;
+    let shaCofreAtual = null;
+
+    function bytesParaBase64(bytes) {
+      let binario = "";
+      for (let i = 0; i < bytes.length; i++) {
+        binario += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binario);
+    }
+
+    function base64ParaBytes(b64) {
+      const binario = atob(b64);
+      const bytes = new Uint8Array(binario.length);
+      for (let i = 0; i < binario.length; i++) {
+        bytes[i] = binario.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function derivarChaveCofre(senha, saltBytes) {
+      const enc = new TextEncoder();
+      const material = await window.crypto.subtle.importKey(
+        "raw",
+        enc.encode(String(senha)),
+        { name: "PBKDF2" },
+        false,
+        ["deriveKey"]
+      );
+      return window.crypto.subtle.deriveKey(
+        {
+          name: "PBKDF2",
+          salt: saltBytes,
+          iterations: 100000,
+          hash: "SHA-256"
+        },
+        material,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+      );
+    }
+
+    async function criptografarCofre(dadosObjeto, senha) {
+      const salt = window.crypto.getRandomValues(new Uint8Array(16));
+      const iv = window.crypto.getRandomValues(new Uint8Array(12));
+      const chave = await derivarChaveCofre(senha, salt);
+      const enc = new TextEncoder();
+      const cifrado = await window.crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: iv },
+        chave,
+        enc.encode(JSON.stringify(dadosObjeto))
+      );
+      return {
+        v: 1,
+        s: bytesParaBase64(salt),
+        i: bytesParaBase64(iv),
+        d: bytesParaBase64(new Uint8Array(cifrado)),
+        atualizadoEm: Date.now()
+      };
+    }
+
+    async function descriptografarCofre(pacote, senha) {
+      try {
+        if (!pacote || !pacote.s || !pacote.i || !pacote.d) return null;
+        const salt = base64ParaBytes(pacote.s);
+        const iv = base64ParaBytes(pacote.i);
+        const dadosCifrados = base64ParaBytes(pacote.d);
+        const chave = await derivarChaveCofre(senha, salt);
+        const decifrado = await window.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: iv },
+          chave,
+          dadosCifrados
+        );
+        const dec = new TextDecoder();
+        return JSON.parse(dec.decode(decifrado));
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function buscarCofreDaNuvem() {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${REPO_COFRE}/contents/${ARQUIVO_COFRE}?t=${Date.now()}`, {
+          headers: { 'Accept': 'application/vnd.github.v3+json' },
+          cache: 'no-store'
+        });
+        if (!res.ok) return null;
+        const info = await res.json();
+        shaCofreAtual = info.sha;
+        const texto = decodeURIComponent(escape(atob(info.content.replace(/\n/g, ''))));
+        return JSON.parse(texto);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function salvarCofreNaNuvem(senhaMestra) {
+      const token = (document.getElementById('inputToken')?.value || localStorage.getItem('gh_token') || "").trim();
+      const repo = (document.getElementById('inputRepo')?.value || localStorage.getItem('gh_repo') || REPO_PADRAO).trim();
+      const linkApp = normalizarLinkApp(document.getElementById('inputLinkApp')?.value || localStorage.getItem('app_link_cliente') || LINK_APP_PADRAO);
+      const badgeCofre = document.getElementById('statusCofre');
+
+      if (!token) {
+        if (badgeCofre) badgeCofre.textContent = "⚠️ Cole seu Token ghp_... e salve para ativar o cofre na nuvem.";
+        return false;
+      }
+
+      try {
+        const pacote = await criptografarCofre({
+          token: token,
+          repo: repo,
+          linkApp: linkApp
+        }, senhaMestra || obterSenhaAtiva());
+
+        const textoJson = JSON.stringify(pacote, null, 2);
+        const base64Json = btoa(unescape(encodeURIComponent(textoJson)));
+
+        const checkRes = await fetch(`https://api.github.com/repos/${REPO_COFRE}/contents/${ARQUIVO_COFRE}?t=${Date.now()}`, {
+          headers: { 'Authorization': 'token ' + token }
+        });
+        if (checkRes.ok) {
+          const checkData = await checkRes.json();
+          shaCofreAtual = checkData.sha;
+        }
+
+        const corpo = {
+          message: "Atualizacao segura do cofre do painel",
+          content: base64Json
+        };
+        if (shaCofreAtual) corpo.sha = shaCofreAtual;
+
+        const putRes = await fetch(`https://api.github.com/repos/${REPO_COFRE}/contents/${ARQUIVO_COFRE}`, {
+          method: 'PUT',
+          headers: {
+            'Authorization': 'token ' + token,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(corpo)
+        });
+
+        if (!putRes.ok) {
+          if (badgeCofre) badgeCofre.textContent = "⚠️ Não foi possível sincronizar o cofre agora (verifique o Token).";
+          return false;
+        }
+
+        const resJson = await putRes.json();
+        shaCofreAtual = resJson.content.sha;
+        if (badgeCofre) badgeCofre.textContent = "✅ Cofre sincronizado na nuvem! Token, Link e Senha salvos.";
+        return true;
+      } catch (e) {
+        if (badgeCofre) badgeCofre.textContent = "⚠️ Falha ao gravar cofre na nuvem.";
+        return false;
+      }
+    }
 
     function normalizarLinkApp(url) {
       const limpo = (url || "").trim();
@@ -534,7 +706,7 @@
       return localStorage.getItem('painel_senha') || SENHA_PADRAO;
     }
 
-    function alterarSenhaPainel() {
+    async function alterarSenhaPainel() {
       const nova = document.getElementById('inputNovaSenha').value.trim();
       if (!nova || nova.length < 3) {
         mostrarAviso("Digite uma nova senha com pelo menos 3 caracteres.", "erro");
@@ -542,13 +714,23 @@
       }
       localStorage.setItem('painel_senha', nova);
       document.getElementById('inputNovaSenha').value = "";
-      mostrarAviso("Senha do painel atualizada com sucesso!", "sucesso");
+      const cofreOk = await salvarCofreNaNuvem(nova);
+      if (cofreOk) {
+        mostrarAviso("Senha atualizada e cofre sincronizado na nuvem!", "sucesso");
+      } else {
+        mostrarAviso("Senha salva neste aparelho! Cole o Token para salvar também na nuvem.", "sucesso");
+      }
     }
 
-    function resetarSenhaPadrao() {
+    async function resetarSenhaPadrao() {
       localStorage.setItem('painel_senha', SENHA_PADRAO);
       document.getElementById('inputNovaSenha').value = "";
-      mostrarAviso("Senha redefinida para 2026.", "sucesso");
+      const cofreOk = await salvarCofreNaNuvem(SENHA_PADRAO);
+      if (cofreOk) {
+        mostrarAviso("Senha redefinida para 2026 e cofre atualizado na nuvem!", "sucesso");
+      } else {
+        mostrarAviso("Senha redefinida para 2026.", "sucesso");
+      }
     }
 
     function aplicarFotosPerfil(url) {
@@ -562,19 +744,56 @@
     }
     aplicarFotosPerfil(URL_FOTO_GITHUB);
 
-    function entrarNoPainel() {
+    async function entrarNoPainel() {
       const digitada = document.getElementById('campoSenha').value.trim();
       const aviso = document.getElementById('avisoLogin');
-      if (digitada === obterSenhaAtiva()) {
-        localStorage.setItem('painelAutenticado', 'sim');
-        abrirTelaPrincipal();
-      } else {
-        aviso.textContent = "Senha incorreta. Tente novamente.";
+      const btnLogin = document.getElementById('btnEntrarLogin');
+
+      if (!digitada) {
+        aviso.textContent = "Digite sua senha para acessar.";
         aviso.className = "aviso erro";
+        return;
+      }
+
+      btnLogin.disabled = true;
+      btnLogin.textContent = "Verificando cofre na nuvem...";
+      aviso.className = "aviso";
+
+      try {
+        const pacoteCofre = await buscarCofreDaNuvem();
+
+        if (pacoteCofre && pacoteCofre.d) {
+          const dadosRestaurados = await descriptografarCofre(pacoteCofre, digitada);
+          if (dadosRestaurados && dadosRestaurados.token) {
+            localStorage.setItem('painel_senha', digitada);
+            localStorage.setItem('gh_token', dadosRestaurados.token);
+            localStorage.setItem('gh_repo', dadosRestaurados.repo || REPO_PADRAO);
+            localStorage.setItem('app_link_cliente', normalizarLinkApp(dadosRestaurados.linkApp));
+            localStorage.setItem('painelAutenticado', 'sim');
+
+            abrirTelaPrincipal(true);
+            return;
+          } else {
+            aviso.textContent = "Senha incorreta. Tente novamente.";
+            aviso.className = "aviso erro";
+            return;
+          }
+        }
+
+        if (digitada === obterSenhaAtiva()) {
+          localStorage.setItem('painelAutenticado', 'sim');
+          abrirTelaPrincipal(false);
+        } else {
+          aviso.textContent = "Senha incorreta. Tente novamente.";
+          aviso.className = "aviso erro";
+        }
+      } finally {
+        btnLogin.disabled = false;
+        btnLogin.textContent = "Acessar Painel";
       }
     }
 
-    function abrirTelaPrincipal() {
+    function abrirTelaPrincipal(restauradoDaNuvem) {
       document.getElementById('telaLogin').classList.add('oculto');
       document.getElementById('telaPainel').classList.remove('oculto');
 
@@ -587,14 +806,19 @@
       document.getElementById('inputLinkApp').value = linkAppSalvo;
       aplicarLinkApp(linkAppSalvo);
 
-      if (!tokenSalvo) {
+      if (restauradoDaNuvem) {
+        const badgeCofre = document.getElementById('statusCofre');
+        if (badgeCofre) badgeCofre.textContent = "✅ Cofre destravado da nuvem! Token e Link carregados.";
+        mostrarAviso("☁️ Cofre destravado! Token e link restaurados da nuvem.", "sucesso");
+      } else if (!tokenSalvo) {
         document.getElementById('areaConfig').classList.remove('oculto');
       }
+
       carregarDadosAtuais();
     }
 
     if (localStorage.getItem('painelAutenticado') === 'sim') {
-      abrirTelaPrincipal();
+      abrirTelaPrincipal(false);
     }
 
     function alternarConfig() {
@@ -634,10 +858,11 @@
       }
     }
 
-    function salvarConfigLocal() {
+    async function salvarConfigLocal() {
       const token = document.getElementById('inputToken').value.trim();
       const repo = document.getElementById('inputRepo').value.trim() || REPO_PADRAO;
       const linkApp = normalizarLinkApp(document.getElementById('inputLinkApp').value);
+      const btnConfig = document.getElementById('btnGuardarConfig');
 
       localStorage.setItem('gh_token', token);
       localStorage.setItem('gh_repo', repo);
@@ -645,7 +870,23 @@
       document.getElementById('inputLinkApp').value = linkApp;
       aplicarLinkApp(linkApp);
 
-      mostrarAviso("Chave e link salvos neste aparelho! Carregando status...", "sucesso");
+      if (btnConfig) {
+        btnConfig.disabled = true;
+        btnConfig.textContent = "Sincronizando cofre...";
+      }
+
+      const cofreOk = await salvarCofreNaNuvem(obterSenhaAtiva());
+
+      if (btnConfig) {
+        btnConfig.disabled = false;
+        btnConfig.textContent = "Guardar Chave e Sincronizar Cofre";
+      }
+
+      if (cofreOk) {
+        mostrarAviso("☁️ Chave e link salvos no aparelho e no cofre da nuvem!", "sucesso");
+      } else {
+        mostrarAviso("Chave e link salvos neste aparelho! Carregando status...", "sucesso");
+      }
       carregarDadosAtuais();
     }
 
@@ -764,7 +1005,7 @@
       aplicarLinkApp(linkApp);
 
       btn.disabled = true;
-      btn.textContent = "Publicando alterações...";
+      btn.textContent = "Publicando e sincronizando cofre...";
 
       const zapDigitado = document.getElementById('inputWhatsapp').value.trim();
       const fotoDigitada = document.getElementById('inputFoto').value.trim() || "file_00000000e7b4820eae64ccd78f20da50.png";
@@ -817,7 +1058,13 @@
         const resultado = await putRes.json();
         shaArquivoAtual = resultado.content.sha;
 
-        mostrarAviso(`Publicado com sucesso! (${horasEscolhidas}h de previsão)`, "sucesso");
+        const cofreSincronizado = await salvarCofreNaNuvem(obterSenhaAtiva());
+
+        if (cofreSincronizado) {
+          mostrarAviso(`Publicado com sucesso e cofre sincronizado! (${horasEscolhidas}h de previsão)`, "sucesso");
+        } else {
+          mostrarAviso(`Publicado com sucesso! (${horasEscolhidas}h de previsão)`, "sucesso");
+        }
         carregarDadosAtuais();
       } catch (erro) {
         mostrarAviso("Erro ao publicar: " + erro.message, "erro");
