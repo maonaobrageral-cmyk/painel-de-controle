@@ -226,6 +226,29 @@
       color: #7f1d1d;
     }
 
+    /* BOTÃO DE ACESSO DIRETO AO APLICATIVO */
+    .btn-abrir-app {
+      width: 100%;
+      margin-top: 12px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 1.5px solid #bae6fd;
+      background: #eff6ff;
+      color: #0056b3;
+      font-size: 14px;
+      font-weight: 800;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .btn-abrir-app:active {
+      transform: scale(0.98);
+      background: #dbeafe;
+    }
+
     label.campo-label {
       display: block;
       font-size: 13px;
@@ -234,7 +257,7 @@
       margin: 14px 0 6px;
     }
 
-    input[type="text"], input[type="password"], input[type="tel"], input[type="number"], select {
+    input[type="text"], input[type="password"], input[type="tel"], input[type="number"], input[type="url"], select {
       width: 100%;
       padding: 13px 14px;
       border-radius: 12px;
@@ -383,6 +406,11 @@
           </button>
         </div>
 
+        <a id="btnAbrirApp" href="https://maonaobrageral-cmyk.github.io/acesso-cliente/" target="_blank" rel="noopener noreferrer" class="btn-abrir-app">
+          <span>📲 Abrir Aplicativo do Cliente</span>
+          <span>↗</span>
+        </a>
+
         <label class="campo-label" for="selectTempo">Duração prevista da manutenção:</label>
         <select id="selectTempo" onchange="verificarTempoCustom()">
           <option value="1">1 hora</option>
@@ -447,6 +475,12 @@
 
           <hr class="divisor-secao" />
 
+          <label class="campo-label" for="inputLinkApp">Link do Aplicativo do Cliente:</label>
+          <input type="url" id="inputLinkApp" placeholder="https://maonaobrageral-cmyk.github.io/acesso-cliente/" oninput="atualizarLinkAppAoDigitar()" />
+          <p class="nota">Link aberto ao clicar no botão "Abrir Aplicativo do Cliente" no início do painel.</p>
+
+          <hr class="divisor-secao" />
+
           <label class="campo-label" for="inputToken">Token de Acesso (ghp_...):</label>
           <input type="password" id="inputToken" placeholder="ghp_..." />
 
@@ -469,11 +503,32 @@
     const SENHA_PADRAO = "2026";
     const ARQUIVO_DADOS = "fotos_de_WhatsApp.json";
     const REPO_PADRAO = "maonaobrageral-cmyk/acesso-cliente";
+    const LINK_APP_PADRAO = "https://maonaobrageral-cmyk.github.io/acesso-cliente/";
     const URL_FOTO_GITHUB = "https://maonaobrageral-cmyk.github.io/acesso-cliente/file_00000000e7b4820eae64ccd78f20da50.png";
 
     let telaSelecionada = "aplicativo";
     let whatsappBloqueado = false;
     let shaArquivoAtual = null;
+
+    function normalizarLinkApp(url) {
+      const limpo = (url || "").trim();
+      if (!limpo) return LINK_APP_PADRAO;
+      if (limpo.startsWith("http://") || limpo.startsWith("https://")) return limpo;
+      return "https://" + limpo;
+    }
+
+    function aplicarLinkApp(url) {
+      const finalUrl = normalizarLinkApp(url);
+      const btn = document.getElementById('btnAbrirApp');
+      if (btn) btn.href = finalUrl;
+    }
+
+    function atualizarLinkAppAoDigitar() {
+      const digitado = document.getElementById('inputLinkApp').value.trim();
+      const finalUrl = normalizarLinkApp(digitado);
+      localStorage.setItem('app_link_cliente', finalUrl);
+      aplicarLinkApp(finalUrl);
+    }
 
     function obterSenhaAtiva() {
       return localStorage.getItem('painel_senha') || SENHA_PADRAO;
@@ -525,8 +580,12 @@
 
       const repoSalvo = localStorage.getItem('gh_repo') || REPO_PADRAO;
       const tokenSalvo = localStorage.getItem('gh_token') || "";
+      const linkAppSalvo = localStorage.getItem('app_link_cliente') || LINK_APP_PADRAO;
+
       document.getElementById('inputRepo').value = repoSalvo;
       document.getElementById('inputToken').value = tokenSalvo;
+      document.getElementById('inputLinkApp').value = linkAppSalvo;
+      aplicarLinkApp(linkAppSalvo);
 
       if (!tokenSalvo) {
         document.getElementById('areaConfig').classList.remove('oculto');
@@ -578,9 +637,15 @@
     function salvarConfigLocal() {
       const token = document.getElementById('inputToken').value.trim();
       const repo = document.getElementById('inputRepo').value.trim() || REPO_PADRAO;
+      const linkApp = normalizarLinkApp(document.getElementById('inputLinkApp').value);
+
       localStorage.setItem('gh_token', token);
       localStorage.setItem('gh_repo', repo);
-      mostrarAviso("Chave salva neste aparelho! Carregando status...", "sucesso");
+      localStorage.setItem('app_link_cliente', linkApp);
+      document.getElementById('inputLinkApp').value = linkApp;
+      aplicarLinkApp(linkApp);
+
+      mostrarAviso("Chave e link salvos neste aparelho! Carregando status...", "sucesso");
       carregarDadosAtuais();
     }
 
@@ -684,6 +749,7 @@
     async function salvarNoGitHub() {
       const token = document.getElementById('inputToken').value.trim();
       const repo = document.getElementById('inputRepo').value.trim() || REPO_PADRAO;
+      const linkApp = normalizarLinkApp(document.getElementById('inputLinkApp').value);
       const btn = document.getElementById('btnSalvar');
 
       if (!token) {
@@ -694,6 +760,8 @@
 
       localStorage.setItem('gh_token', token);
       localStorage.setItem('gh_repo', repo);
+      localStorage.setItem('app_link_cliente', linkApp);
+      aplicarLinkApp(linkApp);
 
       btn.disabled = true;
       btn.textContent = "Publicando alterações...";
