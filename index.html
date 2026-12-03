@@ -103,6 +103,28 @@
     .tela-login input::placeholder { color: #94a3b8; }
     .tela-login input:focus { border-color: #38bdf8; background: rgba(255, 255, 255, 0.16); }
 
+    .btn-login-app {
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .btn-login-app:active {
+      transform: scale(0.98);
+      background: rgba(255, 255, 255, 0.22);
+    }
+
     /* ESTRUTURA APP TELA CHEIA TRAVADA */
     .app-shell {
       width: 100%;
@@ -352,6 +374,19 @@
       margin-top: 10px;
     }
 
+    .btn-sair {
+      width: 100%;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1.5px solid #fecaca;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
     .link-toggle {
       background: none;
       border: none;
@@ -368,7 +403,7 @@
 </head>
 <body>
 
-  <!-- TELA 1: LOGIN COM FOTO E TEXTO AO LADO -->
+  <!-- TELA 1: PÁGINA PRINCIPAL DE LOGIN COM ACESSO DIRETO AO APP -->
   <div class="tela-login" id="telaLogin">
     <div class="login-box">
       <div class="login-header-lado">
@@ -382,6 +417,12 @@
       <label for="campoSenha">Senha de Administrador</label>
       <input type="password" id="campoSenha" placeholder="Digite sua senha..." onkeyup="if(event.key==='Enter') entrarNoPainel()" />
       <button id="btnEntrarLogin" class="btn-principal" onclick="entrarNoPainel()">Acessar Painel</button>
+
+      <a id="btnAbrirAppLogin" href="https://maonaobrageral-cmyk.github.io/acesso-cliente/" target="_blank" rel="noopener noreferrer" class="btn-login-app">
+        <span>📲 Abrir Aplicativo do Cliente</span>
+        <span>↗</span>
+      </a>
+
       <div id="avisoLogin" class="aviso" style="margin-top: 14px;"></div>
     </div>
   </div>
@@ -404,7 +445,7 @@
     <main class="main-area" id="mainArea">
       <div id="avisoPainel" class="aviso"></div>
 
-      <!-- 1. ESTADO DO APLICATIVO -->
+      <!-- 1. ESTADO DO APLICATIVO E LINK -->
       <section class="bloco">
         <div class="bloco-titulo">1. Estado do Aplicativo</div>
         <div class="grid-2">
@@ -422,6 +463,9 @@
           <span>📲 Abrir Aplicativo do Cliente</span>
           <span>↗</span>
         </a>
+
+        <label class="campo-label" for="inputLinkApp">Link do Aplicativo do Cliente (salvo no cofre):</label>
+        <input type="url" id="inputLinkApp" placeholder="https://maonaobrageral-cmyk.github.io/acesso-cliente/" oninput="atualizarLinkAppAoDigitar()" />
 
         <label class="campo-label" for="selectTempo">Duração prevista da manutenção:</label>
         <select id="selectTempo" onchange="verificarTempoCustom()">
@@ -478,7 +522,7 @@
         </button>
         <div id="areaConfig" class="oculto">
           <div id="statusCofre" class="cofre-badge">
-            ☁️ Cofre na Nuvem: ao salvar, seu Token, Link e Senha ficam protegidos no GitHub automaticamente.
+            ☁️ Cofre na Nuvem: salva Token, Link, Senha, WhatsApp e Foto no GitHub automaticamente.
           </div>
 
           <label class="campo-label" for="inputNovaSenha">Nova Senha do Painel:</label>
@@ -491,12 +535,6 @@
 
           <hr class="divisor-secao" />
 
-          <label class="campo-label" for="inputLinkApp">Link do Aplicativo do Cliente:</label>
-          <input type="url" id="inputLinkApp" placeholder="https://maonaobrageral-cmyk.github.io/acesso-cliente/" oninput="atualizarLinkAppAoDigitar()" />
-          <p class="nota">Link aberto ao clicar no botão "Abrir Aplicativo do Cliente" no início do painel.</p>
-
-          <hr class="divisor-secao" />
-
           <label class="campo-label" for="inputToken">Token de Acesso (ghp_...):</label>
           <input type="password" id="inputToken" placeholder="ghp_..." />
 
@@ -504,6 +542,7 @@
           <input type="text" id="inputRepo" />
 
           <button type="button" id="btnGuardarConfig" class="btn-secundario" onclick="salvarConfigLocal()">Guardar Chave e Sincronizar Cofre</button>
+          <button type="button" class="btn-sair" onclick="sairDoPainel()">🔒 Sair do Painel</button>
         </div>
       </section>
     </main>
@@ -580,7 +619,8 @@
         enc.encode(JSON.stringify(dadosObjeto))
       );
       return {
-        v: 1,
+        v: 2,
+        linkPublico: dadosObjeto.linkApp || LINK_APP_PADRAO,
         s: bytesParaBase64(salt),
         i: bytesParaBase64(iv),
         d: bytesParaBase64(new Uint8Array(cifrado)),
@@ -613,20 +653,48 @@
           headers: { 'Accept': 'application/vnd.github.v3+json' },
           cache: 'no-store'
         });
-        if (!res.ok) return null;
-        const info = await res.json();
-        shaCofreAtual = info.sha;
-        const texto = decodeURIComponent(escape(atob(info.content.replace(/\n/g, ''))));
-        return JSON.parse(texto);
-      } catch (e) {
-        return null;
+        if (res.ok) {
+          const info = await res.json();
+          shaCofreAtual = info.sha;
+          const texto = decodeURIComponent(escape(atob(info.content.replace(/\n/g, ''))));
+          return JSON.parse(texto);
+        }
+      } catch (e) {}
+
+      try {
+        const rawRes = await fetch(`https://raw.githubusercontent.com/${REPO_COFRE}/main/${ARQUIVO_COFRE}?t=${Date.now()}`, {
+          cache: 'no-store'
+        });
+        if (rawRes.ok) {
+          return await rawRes.json();
+        }
+      } catch (e) {}
+
+      return null;
+    }
+
+    async function preCarregarLinkPublicoCofre() {
+      const linkLocal = localStorage.getItem('app_link_cliente');
+      if (linkLocal) aplicarLinkApp(linkLocal);
+
+      const pacote = await buscarCofreDaNuvem();
+      if (pacote && pacote.linkPublico) {
+        const urlNuvem = normalizarLinkApp(pacote.linkPublico);
+        localStorage.setItem('app_link_cliente', urlNuvem);
+        aplicarLinkApp(urlNuvem);
+        const inputLink = document.getElementById('inputLinkApp');
+        if (inputLink && !inputLink.value) inputLink.value = urlNuvem;
       }
     }
+    preCarregarLinkPublicoCofre();
 
     async function salvarCofreNaNuvem(senhaMestra) {
       const token = (document.getElementById('inputToken')?.value || localStorage.getItem('gh_token') || "").trim();
       const repo = (document.getElementById('inputRepo')?.value || localStorage.getItem('gh_repo') || REPO_PADRAO).trim();
       const linkApp = normalizarLinkApp(document.getElementById('inputLinkApp')?.value || localStorage.getItem('app_link_cliente') || LINK_APP_PADRAO);
+      const whatsapp = (document.getElementById('inputWhatsapp')?.value || "").trim();
+      const foto = (document.getElementById('inputFoto')?.value || "file_00000000e7b4820eae64ccd78f20da50.png").trim();
+      const tempoHoras = obterHorasEscolhidas();
       const badgeCofre = document.getElementById('statusCofre');
 
       if (!token) {
@@ -638,7 +706,12 @@
         const pacote = await criptografarCofre({
           token: token,
           repo: repo,
-          linkApp: linkApp
+          linkApp: linkApp,
+          whatsapp: whatsapp,
+          whatsappBloqueado: whatsappBloqueado,
+          foto: foto,
+          tela: telaSelecionada,
+          tempoHoras: tempoHoras
         }, senhaMestra || obterSenhaAtiva());
 
         const textoJson = JSON.stringify(pacote, null, 2);
@@ -653,7 +726,7 @@
         }
 
         const corpo = {
-          message: "Atualizacao segura do cofre do painel",
+          message: "Atualizacao completa do cofre do painel",
           content: base64Json
         };
         if (shaCofreAtual) corpo.sha = shaCofreAtual;
@@ -674,7 +747,7 @@
 
         const resJson = await putRes.json();
         shaCofreAtual = resJson.content.sha;
-        if (badgeCofre) badgeCofre.textContent = "✅ Cofre sincronizado na nuvem! Token, Link e Senha salvos.";
+        if (badgeCofre) badgeCofre.textContent = "✅ Cofre sincronizado na nuvem! Todos os dados estão protegidos.";
         return true;
       } catch (e) {
         if (badgeCofre) badgeCofre.textContent = "⚠️ Falha ao gravar cofre na nuvem.";
@@ -692,7 +765,9 @@
     function aplicarLinkApp(url) {
       const finalUrl = normalizarLinkApp(url);
       const btn = document.getElementById('btnAbrirApp');
+      const btnLogin = document.getElementById('btnAbrirAppLogin');
       if (btn) btn.href = finalUrl;
+      if (btnLogin) btnLogin.href = finalUrl;
     }
 
     function atualizarLinkAppAoDigitar() {
@@ -733,6 +808,13 @@
       }
     }
 
+    function sairDoPainel() {
+      localStorage.removeItem('painelAutenticado');
+      document.getElementById('campoSenha').value = "";
+      document.getElementById('telaPainel').classList.add('oculto');
+      document.getElementById('telaLogin').classList.remove('oculto');
+    }
+
     function aplicarFotosPerfil(url) {
       const fallbackSvg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='78' height='78'><rect width='100%' height='100%' fill='%230056b3'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' fill='%23facc15' font-family='Segoe UI, sans-serif' font-size='26' font-weight='bold'>MM</text></svg>";
       ['fotoLogin', 'fotoTopbar'].forEach(id => {
@@ -771,6 +853,23 @@
             localStorage.setItem('app_link_cliente', normalizarLinkApp(dadosRestaurados.linkApp));
             localStorage.setItem('painelAutenticado', 'sim');
 
+            if (dadosRestaurados.whatsapp) {
+              document.getElementById('inputWhatsapp').value = dadosRestaurados.whatsapp;
+            }
+            if (typeof dadosRestaurados.whatsappBloqueado === 'boolean') {
+              definirBloqueioZap(dadosRestaurados.whatsappBloqueado);
+            }
+            if (dadosRestaurados.foto) {
+              document.getElementById('inputFoto').value = dadosRestaurados.foto;
+              aplicarFotosPerfil(`https://maonaobrageral-cmyk.github.io/acesso-cliente/${dadosRestaurados.foto}`);
+            }
+            if (dadosRestaurados.tela) {
+              selecionarTela(dadosRestaurados.tela);
+            }
+            if (dadosRestaurados.tempoHoras) {
+              preencherSeletorTempo(dadosRestaurados.tempoHoras);
+            }
+
             abrirTelaPrincipal(true);
             return;
           } else {
@@ -808,8 +907,8 @@
 
       if (restauradoDaNuvem) {
         const badgeCofre = document.getElementById('statusCofre');
-        if (badgeCofre) badgeCofre.textContent = "✅ Cofre destravado da nuvem! Token e Link carregados.";
-        mostrarAviso("☁️ Cofre destravado! Token e link restaurados da nuvem.", "sucesso");
+        if (badgeCofre) badgeCofre.textContent = "✅ Cofre destravado da nuvem! Todos os dados restaurados.";
+        mostrarAviso("☁️ Cofre destravado! Token, link e configurações restaurados.", "sucesso");
       } else if (!tokenSalvo) {
         document.getElementById('areaConfig').classList.remove('oculto');
       }
@@ -883,7 +982,7 @@
       }
 
       if (cofreOk) {
-        mostrarAviso("☁️ Chave e link salvos no aparelho e no cofre da nuvem!", "sucesso");
+        mostrarAviso("☁️ Tudo salvo no aparelho e no cofre da nuvem!", "sucesso");
       } else {
         mostrarAviso("Chave e link salvos neste aparelho! Carregando status...", "sucesso");
       }
@@ -948,8 +1047,8 @@
         if (!res.ok) {
           badge.textContent = "Pronto para configurar";
           badge.className = "pill-status status-wait";
-          selecionarTela('aplicativo');
-          definirBloqueioZap(false);
+          selecionarTela(telaSelecionada || 'aplicativo');
+          definirBloqueioZap(whatsappBloqueado);
           return;
         }
 
@@ -965,8 +1064,10 @@
 
         if (item.tempoHoras) preencherSeletorTempo(item.tempoHoras);
 
-        document.getElementById('inputWhatsapp').value = item.whatsapp || "";
-        const estaBloqueado = item.whatsappBloqueado === true || !item.whatsapp;
+        if (item.whatsapp) {
+          document.getElementById('inputWhatsapp').value = item.whatsapp;
+        }
+        const estaBloqueado = item.whatsappBloqueado === true || (!item.whatsapp && !document.getElementById('inputWhatsapp').value);
         definirBloqueioZap(estaBloqueado);
 
         if (item.foto) {
